@@ -1,61 +1,30 @@
 // ==========================================
-// 1. إعدادات الربط
+// إعدادات المشروع - "ساعة من وقتك"
 // ==========================================
-const GOOGLE_FORM_URL = "https://docs.google.com/forms/d/e/1FAIpQLSeDJjXVPbJdmN2uBk64NVsQTF027U1fd9EKPD4AxAX9l6gpug/viewform?usp=publish-editor";
-const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vRSkLn7svwWcNSvX53rJBktnD-D_SdQxO6q66dEgOycNw1qrgFjC7Lb2UaOJ_VV7K6bj0wwwfwzmFKa/pub?gid=208395003&single=true&output=csv";
+const CSV_URL =
+  "https://docs.google.com/spreadsheets/d/e/2PACX-1vR_REPLACE_WITH_YOUR_PUBLISHED_CSV_ID/pub?output=csv";
 
-// تفعيل مراجعة الموافقة (true = يعرض Approved فقط | false = يعرض الكل)
 const REQUIRE_APPROVAL = true;
+const APPROVED_VALUE = "approved";
 
-// ==========================================
-// 2. عناصر الصفحة والمتغيرات العامة
-// ==========================================
-const videosGrid = document.getElementById("videos-grid");
-const statusMessage = document.getElementById("status-message");
-const searchInput = document.getElementById("search-input");
-const filterButtons = document.querySelectorAll(".filter-btn");
-const uploadFormBtn = document.getElementById("upload-form-btn");
-
-uploadFormBtn.href = GOOGLE_FORM_URL;
+// عناصر الصفحة
+const videosGrid = document.getElementById("videosGrid");
+const searchInput = document.getElementById("searchInput");
+const categoryButtons = document.querySelectorAll(".category-btn");
+const emptyState = document.getElementById("emptyState");
+const totalVideosCount = document.getElementById("totalVideosCount");
 
 let allVideos = [];
-let currentCategory = "all";
+let activeCategory = "all";
+let searchQuery = "";
 
 // ==========================================
-// 3. تحويل روابط Google Drive و YouTube إلى Embed
-// ==========================================
-function getEmbedUrl(rawUrl) {
-  if (!rawUrl) return null;
-  const url = rawUrl.trim();
-
-  // Google Drive: drive.google.com/file/d/FILE_ID/(view|preview|edit)
-  const driveMatch = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)(?:\/(?:view|preview|edit))?/);
-  if (driveMatch && driveMatch[1]) {
-    return `https://drive.google.com/file/d/${driveMatch[1]}/preview`;
-  }
-
-  // Google Drive: drive.google.com/open?id=FILE_ID أو uc?id=FILE_ID
-  const driveIdMatch = url.match(/drive\.google\.com\/(?:open|uc)\?.*?id=([a-zA-Z0-9_-]+)/);
-  if (driveIdMatch && driveIdMatch[1]) {
-    return `https://drive.google.com/file/d/${driveIdMatch[1]}/preview`;
-  }
-
-  // YouTube
-  const ytMatch = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
-  if (ytMatch && ytMatch[1]) {
-    return `https://www.youtube.com/embed/${ytMatch[1]}`;
-  }
-
-  return null;
-}
-
-// ==========================================
-// 4. قراءة وتحليل ملف CSV
+// تحليل CSV بدقة (يدعم الفواصل والاقتباسات)
 // ==========================================
 function parseCSV(csvText) {
   const rows = [];
   let currentRow = [];
-  let currentVal = "";
+  let currentValue = "";
   let insideQuotes = false;
 
   for (let i = 0; i < csvText.length; i++) {
@@ -64,164 +33,330 @@ function parseCSV(csvText) {
 
     if (char === '"') {
       if (insideQuotes && nextChar === '"') {
-        currentVal += '"';
+        currentValue += '"';
         i++;
       } else {
         insideQuotes = !insideQuotes;
       }
     } else if (char === "," && !insideQuotes) {
-      currentRow.push(currentVal.trim());
-      currentVal = "";
-    } else if ((char === "\n" || (char === "\r" && nextChar === "\n")) && !insideQuotes) {
-      if (char === "\r") i++;
-      currentRow.push(currentVal.trim());
-      if (currentRow.some(cell => cell !== "")) {
+      currentRow.push(currentValue.trim());
+      currentValue = "";
+    } else if ((char === "\n" || char === "\r") && !insideQuotes) {
+      if (char === "\r" && nextChar === "\n") {
+        i++;
+      }
+      currentRow.push(currentValue.trim());
+      if (currentRow.some((cell) => cell !== "")) {
         rows.push(currentRow);
       }
       currentRow = [];
-      currentVal = "";
+      currentValue = "";
     } else {
-      currentVal += char;
+      currentValue += char;
     }
   }
 
-  if (currentVal !== "" || currentRow.length > 0) {
-    currentRow.push(currentVal.trim());
-    rows.push(currentRow);
+  if (currentValue.length > 0 || currentRow.length > 0) {
+    currentRow.push(currentValue.trim());
+    if (currentRow.some((cell) => cell !== "")) {
+      rows.push(currentRow);
+    }
   }
 
   return rows;
 }
 
 // ==========================================
-// 5. جلب البيانات من Google Sheet
+// تحويل روابط YouTube و Google Drive إلى Embed
 // ==========================================
-async function fetchVideos() {
+function getEmbedUrl(rawUrl) {
+  if (!rawUrl) return null;
+  const url = rawUrl.trim();
+
+  // Google Drive: https://drive.google.com/file/d/FILE_ID/view?...
+  const driveFileMatch = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+  if (driveFileMatch && driveFileMatch[1]) {
+    return `https://drive.google.com/file/d/${driveFileMatch[1]}/preview`;
+  }
+
+  // Google Drive: https://drive.google.com/open?id=FILE_ID
+  const driveOpenMatch = url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (url.includes("drive.google.com") && driveOpenMatch && driveOpenMatch[1]) {
+    return `https://drive.google.com/file/d/${driveOpenMatch[1]}/preview`;
+  }
+
+  // YouTube: watch?v=ID أو youtu.be/ID أو shorts/ID أو embed/ID
+  const ytMatch = url.match(
+    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
+  );
+  if (ytMatch && ytMatch[1]) {
+    return `https://www.youtube.com/embed/${ytMatch[1]}`;
+  }
+
+  return null;
+}
+
+// ==========================================
+// تأمين النصوص ضد XSS
+// ==========================================
+function escapeHTML(str = "") {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+// ==========================================
+// فتح الفيديو في وضع ملء الشاشة (Fullscreen)
+// ==========================================
+async function openVideoFullscreen(wrapperEl, embedUrl, title) {
+  const iframe = wrapperEl.querySelector("iframe");
+  if (!iframe) return;
+
   try {
-    const cacheBusterUrl = `${SHEET_CSV_URL}&t=${Date.now()}`;
-    const response = await fetch(cacheBusterUrl);
-    if (!response.ok) throw new Error("فشل الاتصال بملف البيانات");
+    if (wrapperEl.requestFullscreen) {
+      await wrapperEl.requestFullscreen();
+      return;
+    }
+    if (wrapperEl.webkitRequestFullscreen) {
+      wrapperEl.webkitRequestFullscreen();
+      return;
+    }
+    if (iframe.requestFullscreen) {
+      await iframe.requestFullscreen();
+      return;
+    }
+  } catch (err) {
+    // في حال منع المتصفح Fullscreen على iframe خارجي، نستخدم نافذة عرض كبيرة كبديل
+  }
+
+  openFallbackTheaterModal(embedUrl, title);
+}
+
+function openFallbackTheaterModal(embedUrl, title) {
+  // إزالة نافذة قديمة إن وُجدت
+  const existing = document.getElementById("videoTheaterModal");
+  if (existing) existing.remove();
+
+  const modal = document.createElement("div");
+  modal.id = "videoTheaterModal";
+  modal.style.cssText = `
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.92);
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    gap: 12px;
+  `;
+
+  modal.innerHTML = `
+    <div style="width: 100%; max-width: 1100px; display: flex; justify-content: space-between; align-items: center; color: #fff;">
+      <span style="font-weight: 700; font-size: 1rem;">${escapeHTML(title || "عرض الفيديو")}</span>
+      <button id="closeTheaterBtn" type="button" style="
+        background: #e11d48;
+        color: #fff;
+        border: none;
+        border-radius: 8px;
+        padding: 8px 14px;
+        cursor: pointer;
+        font-weight: 600;
+      ">إغلاق ✕</button>
+    </div>
+    <div style="width: 100%; max-width: 1100px; aspect-ratio: 16 / 9; background: #000; border-radius: 12px; overflow: hidden;">
+      <iframe
+        src="${escapeHTML(embedUrl)}"
+        style="width: 100%; height: 100%; border: 0;"
+        allow="autoplay; fullscreen; picture-in-picture"
+        allowfullscreen
+      ></iframe>
+    </div>
+  `;
+
+  document.body.appendChild(modal);
+
+  const closeModal = () => modal.remove();
+  modal.querySelector("#closeTheaterBtn").addEventListener("click", closeModal);
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) closeModal();
+  });
+}
+
+// ==========================================
+// تحميل البيانات من Google Sheets CSV
+// ==========================================
+async function loadVideos() {
+  try {
+    // إضافة timestamp لتقليل الكاش قدر الإمكان
+    const bustUrl = `${CSV_URL}${CSV_URL.includes("?") ? "&" : "?"}_t=${Date.now()}`;
+    const response = await fetch(bustUrl, { cache: "no-store" });
+    if (!response.ok) {
+      throw new Error("فشل تحميل بيانات الجدول");
+    }
 
     const csvText = await response.text();
     const rows = parseCSV(csvText);
 
     if (rows.length <= 1) {
-      statusMessage.textContent = "لا توجد فيديوهات منشورة حالياً. كن أول من يشارك مهارته!";
+      allVideos = [];
+      renderVideos();
       return;
     }
 
-    // [0] Timestamp | [1] Email | [2] Name | [3] Title | [4] Category | [5] Duration | [6] Link | [7] Description | [8] Agreement | [9] Status
+    // تخطي صف العناوين (الصف الأول)
     const dataRows = rows.slice(1);
 
     allVideos = dataRows
-      .map(cols => {
-        const author = cols[2] || "مستخدم";
-        const title = cols[3] || "بدون عنوان";
-        const category = cols[4] || "أخرى";
-        const duration = cols[5] || "أقل من ساعة";
-        const rawUrl = cols[6] || "";
-        const description = cols[7] || "";
-        const status = (cols[9] || "").toLowerCase();
+      .map((row, index) => {
+        // ترتيب الأعمدة المتوقع في الشيت:
+        // A(0): Timestamp, B(1): Email, C(2): Creator Name, D(3): Title,
+        // E(4): Category, F(5): Duration, G(6): Video Link, H(7): Description,
+        // I(8): Confirmation, J(9): Status
+        const creator = row[2] || "مشارك";
+        const title = row[3] || "بدون عنوان";
+        const category = row[4] || "أخرى";
+        const duration = row[5] || "";
+        const rawLink = row[6] || "";
+        const description = row[7] || "";
+        const status = (row[9] || "").trim().toLowerCase();
+
+        const embedUrl = getEmbedUrl(rawLink);
+        if (!embedUrl) return null;
+
+        if (REQUIRE_APPROVAL && status !== APPROVED_VALUE) {
+          return null;
+        }
 
         return {
-          author,
+          id: index,
+          creator,
           title,
           category,
           duration,
-          embedUrl: getEmbedUrl(rawUrl),
+          rawLink,
+          embedUrl,
           description,
-          status
         };
       })
-      .filter(video => {
-        if (!video.embedUrl) return false;
-        if (REQUIRE_APPROVAL) {
-          return video.status === "approved";
-        }
-        return true;
-      })
-      .reverse();
+      .filter(Boolean);
 
     renderVideos();
   } catch (error) {
-    console.error(error);
-    statusMessage.textContent = "حدث خطأ أثناء تحميل الفيديوهات. تأكد من نشر الشيت بصيغة CSV.";
+    console.error("Error loading videos:", error);
+    if (videosGrid) {
+      videosGrid.innerHTML = `
+        <p style="grid-column: 1 / -1; text-align: center; padding: 24px;">
+          تعذر تحميل الفيديوهات حالياً، حاول تحديث الصفحة بعد قليل.
+        </p>
+      `;
+    }
   }
 }
 
 // ==========================================
-// 6. عرض الفيديوهات وتطبيق البحث والفلتر
+// فلترة وعرض الكروت
 // ==========================================
 function renderVideos() {
-  const searchTerm = searchInput.value.trim().toLowerCase();
+  if (!videosGrid) return;
 
-  const filtered = allVideos.filter(video => {
+  const filtered = allVideos.filter((video) => {
     const matchesCategory =
-      currentCategory === "all" ||
-      video.category.toLowerCase() === currentCategory.toLowerCase();
+      activeCategory === "all" ||
+      video.category.trim().toLowerCase() === activeCategory.trim().toLowerCase();
 
+    const q = searchQuery.trim().toLowerCase();
     const matchesSearch =
-      video.title.toLowerCase().includes(searchTerm) ||
-      video.description.toLowerCase().includes(searchTerm) ||
-      video.author.toLowerCase().includes(searchTerm) ||
-      video.category.toLowerCase().includes(searchTerm);
+      !q ||
+      video.title.toLowerCase().includes(q) ||
+      video.creator.toLowerCase().includes(q) ||
+      video.category.toLowerCase().includes(q) ||
+      video.description.toLowerCase().includes(q);
 
     return matchesCategory && matchesSearch;
   });
 
+  if (totalVideosCount) {
+    totalVideosCount.textContent = filtered.length;
+  }
+
   videosGrid.innerHTML = "";
 
   if (filtered.length === 0) {
-    statusMessage.style.display = "block";
-    statusMessage.textContent = "لا توجد فيديوهات مطابقة لبحثك حالياً.";
+    if (emptyState) emptyState.style.display = "block";
     return;
   }
 
-  statusMessage.style.display = "none";
+  if (emptyState) emptyState.style.display = "none";
 
-  filtered.forEach(video => {
+  filtered.forEach((video) => {
     const card = document.createElement("article");
     card.className = "video-card";
 
     card.innerHTML = `
-      <div class="video-wrapper">
-        <iframe 
-          src="${video.embedUrl}" 
-          allow="autoplay; fullscreen" 
-          allowfullscreen 
-          loading="lazy">
-        </iframe>
+      <div class="video-wrapper" data-embed="${escapeHTML(video.embedUrl)}" data-title="${escapeHTML(video.title)}">
+        <iframe
+          src="${escapeHTML(video.embedUrl)}"
+          title="${escapeHTML(video.title)}"
+          allow="autoplay; fullscreen; picture-in-picture"
+          allowfullscreen
+          loading="lazy"
+        ></iframe>
       </div>
-      <div class="card-body">
-        <div class="card-meta">
-          <span class="badge">${escapeHTML(video.category)}</span>
-          <span class="duration">⏱ ${escapeHTML(video.duration)}</span>
+      <div class="video-content">
+        <div class="video-meta">
+          <span class="badge category-badge">${escapeHTML(video.category)}</span>
+          ${video.duration ? `<span class="badge duration-badge">${escapeHTML(video.duration)}</span>` : ""}
         </div>
-        <h2 class="card-title">${escapeHTML(video.title)}</h2>
-        <div class="card-author">بواسطة: ${escapeHTML(video.author)}</div>
-        <p class="card-desc">${escapeHTML(video.description)}</p>
+        <h3 class="video-title">${escapeHTML(video.title)}</h3>
+        <p class="video-creator">بواسطة: ${escapeHTML(video.creator)}</p>
+        ${video.description ? `<p class="video-description">${escapeHTML(video.description)}</p>` : ""}
+        <div class="video-actions" style="margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap;">
+          <button type="button" class="fullscreen-btn" style="
+            padding: 6px 12px;
+            border-radius: 8px;
+            border: 1px solid currentColor;
+            background: transparent;
+            cursor: pointer;
+            font-size: 0.85rem;
+            font-weight: 600;
+          ">⛶ ملء الشاشة</button>
+        </div>
       </div>
     `;
+
+    const wrapperEl = card.querySelector(".video-wrapper");
+    const fsBtn = card.querySelector(".fullscreen-btn");
+    fsBtn.addEventListener("click", () => {
+      openVideoFullscreen(wrapperEl, video.embedUrl, video.title);
+    });
 
     videosGrid.appendChild(card);
   });
 }
 
-function escapeHTML(str) {
-  const div = document.createElement("div");
-  div.textContent = str;
-  return div.innerHTML;
+// ==========================================
+// أحداث البحث والفلاتر
+// ==========================================
+if (searchInput) {
+  searchInput.addEventListener("input", (e) => {
+    searchQuery = e.target.value;
+    renderVideos();
+  });
 }
 
-searchInput.addEventListener("input", renderVideos);
-
-filterButtons.forEach(btn => {
+categoryButtons.forEach((btn) => {
   btn.addEventListener("click", () => {
-    filterButtons.forEach(b => b.classList.remove("active"));
+    categoryButtons.forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
-    currentCategory = btn.dataset.category;
+    activeCategory = btn.dataset.category || "all";
     renderVideos();
   });
 });
 
-fetchVideos();
+// بدء التحميل عند فتح الصفحة
+document.addEventListener("DOMContentLoaded", loadVideos);
