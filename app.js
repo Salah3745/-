@@ -1,17 +1,27 @@
 // ==========================================
 // إعدادات المشروع - "ساعة من وقتك"
 // ==========================================
-const CSV_URL =
-  "https://docs.google.com/spreadsheets/d/e/2PACX-1vR_REPLACE_WITH_YOUR_PUBLISHED_CSV_ID/pub?output=csv";
+const SHEET_ID = "1OKM9yWd8YDG3Vbwpxrv9mKGpHcvbgpUudjRZRJ6BPe0";
+const SHEET_NAME = "ردود النموذج 1";
+
+// رابط تصدير CSV المباشر من Google Sheets
+const CSV_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(
+  SHEET_NAME
+)}`;
 
 const REQUIRE_APPROVAL = true;
 const APPROVED_VALUE = "approved";
 
-// عناصر الصفحة
-const videosGrid = document.getElementById("videosGrid");
-const searchInput = document.getElementById("searchInput");
-const categoryButtons = document.querySelectorAll(".category-btn");
-const emptyState = document.getElementById("emptyState");
+// عناصر الصفحة (تدعم أسماء index.html الحالية والبديلة)
+const videosGrid =
+  document.getElementById("videos-grid") || document.getElementById("videosGrid");
+const searchInput =
+  document.getElementById("search-input") || document.getElementById("searchInput");
+const categoryButtons = Array.from(
+  document.querySelectorAll(".filter-btn, .category-btn")
+);
+const statusMessage =
+  document.getElementById("status-message") || document.getElementById("emptyState");
 const totalVideosCount = document.getElementById("totalVideosCount");
 
 let allVideos = [];
@@ -19,17 +29,38 @@ let activeCategory = "all";
 let searchQuery = "";
 
 // ==========================================
-// تحليل CSV بدقة (يدعم الفواصل والاقتباسات)
+// إظهار رسائل الحالة بأمان
+// ==========================================
+function setStatus(message, isError = false) {
+  if (!statusMessage) return;
+  statusMessage.style.display = "block";
+  statusMessage.textContent = message;
+  statusMessage.dataset.state = isError ? "error" : "info";
+}
+
+function hideStatus() {
+  if (!statusMessage) return;
+  statusMessage.style.display = "none";
+  statusMessage.textContent = "";
+}
+
+// ==========================================
+// تحليل CSV بدقة (يدعم الفواصل والأسطر الجديدة والاقتباسات)
 // ==========================================
 function parseCSV(csvText) {
+  if (typeof csvText !== "string" || !csvText.trim()) return [];
+
   const rows = [];
   let currentRow = [];
   let currentValue = "";
   let insideQuotes = false;
 
-  for (let i = 0; i < csvText.length; i++) {
-    const char = csvText[i];
-    const nextChar = csvText[i + 1];
+  // إزالة BOM إن وجد
+  const text = csvText.charCodeAt(0) === 0xfeff ? csvText.slice(1) : csvText;
+
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    const nextChar = text[i + 1];
 
     if (char === '"') {
       if (insideQuotes && nextChar === '"') {
@@ -70,24 +101,27 @@ function parseCSV(csvText) {
 // تحويل روابط YouTube و Google Drive إلى Embed
 // ==========================================
 function getEmbedUrl(rawUrl) {
-  if (!rawUrl) return null;
+  if (!rawUrl || typeof rawUrl !== "string") return null;
   const url = rawUrl.trim();
+  if (!url) return null;
 
-  // Google Drive: https://drive.google.com/file/d/FILE_ID/view?...
+  // Google Drive: https://drive.google.com/file/d/FILE_ID/view?... أو /preview
   const driveFileMatch = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
   if (driveFileMatch && driveFileMatch[1]) {
     return `https://drive.google.com/file/d/${driveFileMatch[1]}/preview`;
   }
 
-  // Google Drive: https://drive.google.com/open?id=FILE_ID
-  const driveOpenMatch = url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
-  if (url.includes("drive.google.com") && driveOpenMatch && driveOpenMatch[1]) {
-    return `https://drive.google.com/file/d/${driveOpenMatch[1]}/preview`;
+  // Google Drive: https://drive.google.com/open?id=FILE_ID أو uc?id=FILE_ID
+  if (url.includes("drive.google.com")) {
+    const driveIdMatch = url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+    if (driveIdMatch && driveIdMatch[1]) {
+      return `https://drive.google.com/file/d/${driveIdMatch[1]}/preview`;
+    }
   }
 
-  // YouTube: watch?v=ID أو youtu.be/ID أو shorts/ID أو embed/ID
+  // YouTube: watch?v=ID أو youtu.be/ID أو shorts/ID أو embed/ID أو live/ID
   const ytMatch = url.match(
-    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
+    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
   );
   if (ytMatch && ytMatch[1]) {
     return `https://www.youtube.com/embed/${ytMatch[1]}`;
@@ -112,36 +146,40 @@ function escapeHTML(str = "") {
 // فتح الفيديو في وضع ملء الشاشة (Fullscreen)
 // ==========================================
 async function openVideoFullscreen(wrapperEl, embedUrl, title) {
-  const iframe = wrapperEl.querySelector("iframe");
-  if (!iframe) return;
+  const iframe = wrapperEl ? wrapperEl.querySelector("iframe") : null;
 
   try {
-    if (wrapperEl.requestFullscreen) {
+    if (wrapperEl && typeof wrapperEl.requestFullscreen === "function") {
       await wrapperEl.requestFullscreen();
       return;
     }
-    if (wrapperEl.webkitRequestFullscreen) {
+    if (wrapperEl && typeof wrapperEl.webkitRequestFullscreen === "function") {
       wrapperEl.webkitRequestFullscreen();
       return;
     }
-    if (iframe.requestFullscreen) {
+    if (iframe && typeof iframe.requestFullscreen === "function") {
       await iframe.requestFullscreen();
       return;
     }
-  } catch (err) {
-    // في حال منع المتصفح Fullscreen على iframe خارجي، نستخدم نافذة عرض كبيرة كبديل
+    if (iframe && typeof iframe.webkitRequestFullscreen === "function") {
+      iframe.webkitRequestFullscreen();
+      return;
+    }
+  } catch (_err) {
+    // في حال منع المتصفح Fullscreen المباشر نفتح نافذة العرض الكبيرة
   }
 
   openFallbackTheaterModal(embedUrl, title);
 }
 
 function openFallbackTheaterModal(embedUrl, title) {
-  // إزالة نافذة قديمة إن وُجدت
   const existing = document.getElementById("videoTheaterModal");
   if (existing) existing.remove();
 
   const modal = document.createElement("div");
   modal.id = "videoTheaterModal";
+  modal.setAttribute("role", "dialog");
+  modal.setAttribute("aria-modal", "true");
   modal.style.cssText = `
     position: fixed;
     inset: 0;
@@ -156,8 +194,10 @@ function openFallbackTheaterModal(embedUrl, title) {
   `;
 
   modal.innerHTML = `
-    <div style="width: 100%; max-width: 1100px; display: flex; justify-content: space-between; align-items: center; color: #fff;">
-      <span style="font-weight: 700; font-size: 1rem;">${escapeHTML(title || "عرض الفيديو")}</span>
+    <div style="width: 100%; max-width: 1100px; display: flex; justify-content: space-between; align-items: center; color: #fff; gap: 12px;">
+      <span style="font-weight: 700; font-size: 1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHTML(
+        title || "عرض الفيديو"
+      )}</span>
       <button id="closeTheaterBtn" type="button" style="
         background: #e11d48;
         color: #fff;
@@ -166,11 +206,13 @@ function openFallbackTheaterModal(embedUrl, title) {
         padding: 8px 14px;
         cursor: pointer;
         font-weight: 600;
+        flex-shrink: 0;
       ">إغلاق ✕</button>
     </div>
     <div style="width: 100%; max-width: 1100px; aspect-ratio: 16 / 9; background: #000; border-radius: 12px; overflow: hidden;">
       <iframe
         src="${escapeHTML(embedUrl)}"
+        title="${escapeHTML(title || "عرض الفيديو")}"
         style="width: 100%; height: 100%; border: 0;"
         allow="autoplay; fullscreen; picture-in-picture"
         allowfullscreen
@@ -180,26 +222,77 @@ function openFallbackTheaterModal(embedUrl, title) {
 
   document.body.appendChild(modal);
 
-  const closeModal = () => modal.remove();
+  const closeModal = () => {
+    document.removeEventListener("keydown", onKeyDown);
+    modal.remove();
+  };
+
+  const onKeyDown = (e) => {
+    if (e.key === "Escape") closeModal();
+  };
+
   modal.querySelector("#closeTheaterBtn").addEventListener("click", closeModal);
   modal.addEventListener("click", (e) => {
     if (e.target === modal) closeModal();
   });
+  document.addEventListener("keydown", onKeyDown);
+}
+
+// ==========================================
+// تحديد فهرس الأعمدة ديناميكياً من صف العناوين مع fallback ثابت
+// ==========================================
+function resolveColumnIndices(headerRow = []) {
+  const normalizedHeaders = headerRow.map((h) => String(h || "").trim().toLowerCase());
+
+  const findIndex = (keywords, fallback) => {
+    const idx = normalizedHeaders.findIndex((h) =>
+      keywords.some((kw) => h.includes(kw))
+    );
+    return idx !== -1 ? idx : fallback;
+  };
+
+  return {
+    creator: findIndex(["name", "creator", "الاسم", "مدرب", "مشارك"], 2),
+    title: findIndex(["title", "عنوان", "مهارة", "skill"], 3),
+    category: findIndex(["category", "تصنيف", "مجال", "فئة"], 4),
+    duration: findIndex(["duration", "المدة", "مدة"], 5),
+    link: findIndex(["link", "url", "video", "رابط", "فيديو", "drive"], 6),
+    description: findIndex(["description", "وصف", "شرح", "نبذة"], 7),
+    status: findIndex(["status", "حالة", "الحالة", "موافقة"], 9),
+  };
 }
 
 // ==========================================
 // تحميل البيانات من Google Sheets CSV
 // ==========================================
 async function loadVideos() {
+  if (!videosGrid) return;
+
+  setStatus("جاري تحميل الفيديوهات...");
+
   try {
-    // إضافة timestamp لتقليل الكاش قدر الإمكان
-    const bustUrl = `${CSV_URL}${CSV_URL.includes("?") ? "&" : "?"}_t=${Date.now()}`;
-    const response = await fetch(bustUrl, { cache: "no-store" });
+    const sep = CSV_URL.includes("?") ? "&" : "?";
+    const bustUrl = `${CSV_URL}${sep}_t=${Date.now()}`;
+
+    const response = await fetch(bustUrl, {
+      cache: "no-store",
+      redirect: "follow",
+    });
+
     if (!response.ok) {
-      throw new Error("فشل تحميل بيانات الجدول");
+      throw new Error(`HTTP ${response.status}`);
     }
 
     const csvText = await response.text();
+
+    // التحقق من أن الرد ليس صفحة HTML لتسجيل الدخول
+    if (
+      csvText.trim().startsWith("<!DOCTYPE html") ||
+      csvText.trim().startsWith("<html")
+    ) {
+      throw new Error("Sheet is not publicly readable");
+    }
+
     const rows = parseCSV(csvText);
 
     if (rows.length <= 1) {
@@ -208,22 +301,18 @@ async function loadVideos() {
       return;
     }
 
-    // تخطي صف العناوين (الصف الأول)
+    const cols = resolveColumnIndices(rows[0]);
     const dataRows = rows.slice(1);
 
     allVideos = dataRows
       .map((row, index) => {
-        // ترتيب الأعمدة المتوقع في الشيت:
-        // A(0): Timestamp, B(1): Email, C(2): Creator Name, D(3): Title,
-        // E(4): Category, F(5): Duration, G(6): Video Link, H(7): Description,
-        // I(8): Confirmation, J(9): Status
-        const creator = row[2] || "مشارك";
-        const title = row[3] || "بدون عنوان";
-        const category = row[4] || "أخرى";
-        const duration = row[5] || "";
-        const rawLink = row[6] || "";
-        const description = row[7] || "";
-        const status = (row[9] || "").trim().toLowerCase();
+        const creator = (row[cols.creator] || "").trim() || "مشارك";
+        const title = (row[cols.title] || "").trim() || "بدون عنوان";
+        const category = (row[cols.category] || "").trim() || "أخرى";
+        const duration = (row[cols.duration] || "").trim();
+        const rawLink = (row[cols.link] || "").trim();
+        const description = (row[cols.description] || "").trim();
+        const status = (row[cols.status] || "").trim().toLowerCase();
 
         const embedUrl = getEmbedUrl(rawLink);
         if (!embedUrl) return null;
@@ -248,13 +337,13 @@ async function loadVideos() {
     renderVideos();
   } catch (error) {
     console.error("Error loading videos:", error);
-    if (videosGrid) {
-      videosGrid.innerHTML = `
-        <p style="grid-column: 1 / -1; text-align: center; padding: 24px;">
-          تعذر تحميل الفيديوهات حالياً، حاول تحديث الصفحة بعد قليل.
-        </p>
-      `;
-    }
+    allVideos = [];
+    videosGrid.innerHTML = "";
+    if (totalVideosCount) totalVideosCount.textContent = "0";
+    setStatus(
+      "تعذر تحميل الفيديوهات. تأكد أن صلاحية الوصول العام للشيت مضبوطة على (أي شخص لديه الرابط يمكنه العرض).",
+      true
+    );
   }
 }
 
@@ -281,24 +370,28 @@ function renderVideos() {
   });
 
   if (totalVideosCount) {
-    totalVideosCount.textContent = filtered.length;
+    totalVideosCount.textContent = String(filtered.length);
   }
 
   videosGrid.innerHTML = "";
 
   if (filtered.length === 0) {
-    if (emptyState) emptyState.style.display = "block";
+    setStatus("لا توجد فيديوهات معتمدة للعرض حالياً.");
     return;
   }
 
-  if (emptyState) emptyState.style.display = "none";
+  hideStatus();
+
+  const fragment = document.createDocumentFragment();
 
   filtered.forEach((video) => {
     const card = document.createElement("article");
     card.className = "video-card";
 
     card.innerHTML = `
-      <div class="video-wrapper" data-embed="${escapeHTML(video.embedUrl)}" data-title="${escapeHTML(video.title)}">
+      <div class="video-wrapper" data-embed="${escapeHTML(
+        video.embedUrl
+      )}" data-title="${escapeHTML(video.title)}">
         <iframe
           src="${escapeHTML(video.embedUrl)}"
           title="${escapeHTML(video.title)}"
@@ -310,11 +403,19 @@ function renderVideos() {
       <div class="video-content">
         <div class="video-meta">
           <span class="badge category-badge">${escapeHTML(video.category)}</span>
-          ${video.duration ? `<span class="badge duration-badge">${escapeHTML(video.duration)}</span>` : ""}
+          ${
+            video.duration
+              ? `<span class="badge duration-badge">${escapeHTML(video.duration)}</span>`
+              : ""
+          }
         </div>
         <h3 class="video-title">${escapeHTML(video.title)}</h3>
         <p class="video-creator">بواسطة: ${escapeHTML(video.creator)}</p>
-        ${video.description ? `<p class="video-description">${escapeHTML(video.description)}</p>` : ""}
+        ${
+          video.description
+            ? `<p class="video-description">${escapeHTML(video.description)}</p>`
+            : ""
+        }
         <div class="video-actions" style="margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap;">
           <button type="button" class="fullscreen-btn" style="
             padding: 6px 12px;
@@ -331,12 +432,17 @@ function renderVideos() {
 
     const wrapperEl = card.querySelector(".video-wrapper");
     const fsBtn = card.querySelector(".fullscreen-btn");
-    fsBtn.addEventListener("click", () => {
-      openVideoFullscreen(wrapperEl, video.embedUrl, video.title);
-    });
 
-    videosGrid.appendChild(card);
+    if (fsBtn) {
+      fsBtn.addEventListener("click", () => {
+        openVideoFullscreen(wrapperEl, video.embedUrl, video.title);
+      });
+    }
+
+    fragment.appendChild(card);
   });
+
+  videosGrid.appendChild(fragment);
 }
 
 // ==========================================
@@ -344,7 +450,7 @@ function renderVideos() {
 // ==========================================
 if (searchInput) {
   searchInput.addEventListener("input", (e) => {
-    searchQuery = e.target.value;
+    searchQuery = e.target.value || "";
     renderVideos();
   });
 }
@@ -353,10 +459,14 @@ categoryButtons.forEach((btn) => {
   btn.addEventListener("click", () => {
     categoryButtons.forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
-    activeCategory = btn.dataset.category || "all";
+    activeCategory = (btn.dataset.category || "all").trim();
     renderVideos();
   });
 });
 
 // بدء التحميل عند فتح الصفحة
-document.addEventListener("DOMContentLoaded", loadVideos);
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", loadVideos);
+} else {
+  loadVideos();
+}
