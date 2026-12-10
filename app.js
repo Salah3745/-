@@ -9,7 +9,8 @@ const CSV_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=
   SHEET_NAME
 )}`;
 
-const REQUIRE_APPROVAL = true;
+// تم تعطيل الموافقة اليدوية: أي فيديو له رابط صحيح سيظهر تلقائياً
+const REQUIRE_APPROVAL = false;
 const APPROVED_VALUE = "approved";
 
 // عناصر الصفحة (تدعم أسماء index.html الحالية والبديلة)
@@ -55,7 +56,6 @@ function parseCSV(csvText) {
   let currentValue = "";
   let insideQuotes = false;
 
-  // إزالة BOM إن وجد
   const text = csvText.charCodeAt(0) === 0xfeff ? csvText.slice(1) : csvText;
 
   for (let i = 0; i < text.length; i++) {
@@ -285,7 +285,6 @@ async function loadVideos() {
 
     const csvText = await response.text();
 
-    // التحقق من أن الرد ليس صفحة HTML لتسجيل الدخول
     if (
       csvText.trim().startsWith("<!DOCTYPE html") ||
       csvText.trim().startsWith("<html")
@@ -376,7 +375,7 @@ function renderVideos() {
   videosGrid.innerHTML = "";
 
   if (filtered.length === 0) {
-    setStatus("لا توجد فيديوهات معتمدة للعرض حالياً.");
+    setStatus("لا توجد فيديوهات للعرض حالياً.");
     return;
   }
 
